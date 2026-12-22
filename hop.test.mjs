@@ -3,7 +3,7 @@ import { appendFile, readFile } from "node:fs/promises";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 
-const script = await readFile(new URL("./docs/hop.js", import.meta.url), "utf8");
+const script = await readFile(new URL("./www/hop.js", import.meta.url), "utf8");
 const members = ["https://a.test/", "http://b.test:8080/visit?q=1", "https://c.test/"];
 
 async function visit(referrer, { ring = members, random = 0, fetch = () => Response.json(ring) } = {}) {
@@ -57,8 +57,8 @@ test("live checks propose removing failed members only if a valid ring remains",
   assert.equal((await proposeRemovals(members, offline)).proposal, null);
 });
 
-test("docs/ring.json is a valid ring", async t => {
-  const ring = JSON.parse(await readFile(new URL("./docs/ring.json", import.meta.url), "utf8"));
+test("www/ring.json is a valid ring", async t => {
+  const ring = JSON.parse(await readFile(new URL("./www/ring.json", import.meta.url), "utf8"));
   const redirects = await visit("", { ring });
   assert.equal(redirects.length, 1, "Expected a nonempty ring of unique HTTP(S) hosts without credentials");
   assert.equal(redirects[0], ring[0]);
@@ -77,7 +77,7 @@ test("docs/ring.json is a valid ring", async t => {
   const { warnings, proposal } = await proposeRemovals(ring);
   for (const warning of warnings) {
     const message = warning.replaceAll("%", "%25").replaceAll(/[\r\n]/g, " ");
-    console.warn(`::warning file=docs/ring.json::${message}`);
+    console.warn(`::warning file=www/ring.json::${message}`);
   }
   if (proposal) await appendFile(process.env.GITHUB_OUTPUT, `proposal=${JSON.stringify(proposal)}\n`);
 });

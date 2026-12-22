@@ -24,7 +24,7 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name == 'push'
         with:
-          path: docs/
+          path: www/
 
   propose-removals:
     if: github.event_name == 'push'
@@ -43,13 +43,13 @@ jobs:
       - if: needs.check.outputs.proposal != ''
         env:
           PROPOSAL: ${{ needs.check.outputs.proposal }}
-        run: jq . <<< "$PROPOSAL" > docs/ring.json
+        run: jq . <<< "$PROPOSAL" > www/ring.json
       - uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         if: steps.checkout.outputs.commit == github.sha
         with:
           branch: automation/unreachable-members
           delete-branch: true
-          add-paths: docs/ring.json
+          add-paths: www/ring.json
           commit-message: Remove members that failed the live check
           title: Remove members that failed the live check
           body: |

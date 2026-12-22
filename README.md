@@ -1,12 +1,12 @@
 # xkring
 
 Each hackerspace links to [xkring](https://hackerembassy.github.io/xkring/).
-Clicking the link takes visitors to the next site in [ring.json](docs/ring.json).
+Clicking the link takes visitors to the next site in [ring.json](www/ring.json).
 The last site links back to the first. Back returns visitors to the site they came from.
 
 ## Join the ring
 
-1. Add your site's absolute HTTP or HTTPS URL to `docs/ring.json` in a pull request.
+1. Add your site's absolute HTTP or HTTPS URL to `www/ring.json` in a pull request.
    Its position sets the order. Use one entry per hostname and omit credentials.
    Subdomains count as separate hosts. Matching ignores the scheme, port, path and query.
 2. Run the checks below. Keep the list nonempty and make sure your URL is reachable.
@@ -38,7 +38,7 @@ CHECK_LIVE=1 node --test
 The second command also checks each member with a GET. It fails locally if
 any request doesn't return a 2xx response within 10 seconds, including redirects.
 
-To try the page, run `python3 -m http.server 8000 --bind 127.0.0.1 --directory docs`
+To try the page, run `python3 -m http.server 8000 --bind 127.0.0.1 --directory www`
 and open `http://127.0.0.1:8000/` directly in Firefox. This visits a random member.
 Disable JavaScript and reopen the URL to see the fallback link.
 
@@ -53,7 +53,7 @@ The [workflow](.github/workflows/pages.yml) checks pull requests and pushes to
 `main`. Invalid rings and routing test failures block publication. Live check
 failures produce warnings because a site can block GitHub runners.
 
-On pushes to `main`, Pages publishes `docs/` with the committed ring. A separate
+On pushes to `main`, Pages publishes `www/` with the committed ring. A separate
 job opens or updates one pull request to remove members that failed the live
 check. Review each URL before merging. If every member fails, the workflow
 leaves the ring intact and skips proposing an empty list.
