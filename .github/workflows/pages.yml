@@ -11,16 +11,14 @@ jobs:
     permissions:
       contents: read
     outputs:
-      proposal: ${{ steps.tests.outputs.proposal }}
+      proposal: ${{ steps.build.outputs.proposal }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-      - id: tests
-        run: CHECK_LIVE=1 node --test
+      - run: python3 -m unittest
+      - id: build
+        run: CHECK_LIVE=1 python3 build.py
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name == 'push'
         with:
@@ -43,13 +41,13 @@ jobs:
       - if: needs.check.outputs.proposal != ''
         env:
           PROPOSAL: ${{ needs.check.outputs.proposal }}
-        run: jq . <<< "$PROPOSAL" > www/ring.json
+        run: jq . <<< "$PROPOSAL" > ring.json
       - uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
         if: steps.checkout.outputs.commit == github.sha
         with:
           branch: automation/unreachable-members
           delete-branch: true
-          add-paths: www/ring.json
+          add-paths: ring.json
           commit-message: Remove members that failed the live check [skip ci]
           title: Remove members that failed the live check
           body: |

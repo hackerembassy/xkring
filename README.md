@@ -1,46 +1,49 @@
 # xkring
 
-Each hackerspace links to [xkring](https://hackerembassy.github.io/xkring/).
-Clicking the link takes visitors to the next site in [ring.json](www/ring.json).
-The last site links back to the first. Back returns visitors to the site they came from.
+Each hackerspace links to its own `<id>.html` page. A zero-second HTML meta
+refresh sends visitors to the next URL in [ring.json](ring.json). The last
+site wraps back to the first. No JavaScript or referrer is needed.
+Visitors who block automatic redirects can follow the link on the page.
 
 ## Join the ring
 
-1. Add your site's absolute HTTP or HTTPS URL to `www/ring.json` in a pull request.
-   Its position sets the order. Use one entry per hostname and omit credentials.
-   Subdomains count as separate hosts. Matching ignores the scheme, port, path and query.
+1. Add an entry to `ring.json` in a pull request, for example
+   `{"id": "epops", "url": "https://epops.space/"}`.
+   Choose a unique, stable ID starting with a lowercase letter or digit.
+   Use only lowercase ASCII letters, digits, hyphens and underscores.
+   Use one absolute HTTP or HTTPS URL per hostname and omit credentials.
 2. Run the checks below. Keep the list nonempty and make sure your URL is reachable.
-3. Once your entry is published, put this link on the listed hostname.
+3. Once published, put this link on your site, replacing `epops` with **your own ID**.
+   If you already link to `/xkring/`, replace that link too.
 
 ```html
-<a href="https://hackerembassy.github.io/xkring/"
-   referrerpolicy="origin"
+<a href="https://hackerembassy.github.io/xkring/epops.html"
    style="display: inline-block; border: 1px solid; padding: 4px 8px;">
   Next →
 </a>
 ```
 
-The link shares the origin without the page path or query. A direct visit or a
-[referrer policy](https://developer.mozilla.org/en-US/docs/Web/HTTP/Reference/Headers/Referrer-Policy)
-that hides the referrer sends visitors to a random member, with equal odds for each.
-An unknown hostname, disabled JavaScript or a missing or invalid ring leaves the
-GitHub link on screen.
+For example, if `epops` is last and `hackem` is first, `epops.html` redirects
+to `https://hackem.cc/`. Reordering the ring requires no changes to member links.
 
 ## Test locally
 
-Use Node.js 24. No install or build step is needed.
+Run from the repository root with Python 3. No packages are required.
 
 ```sh
-node --test
-CHECK_LIVE=1 node --test
+python3 -m unittest
+python3 build.py
+CHECK_LIVE=1 python3 build.py
 ```
 
-The second command also checks each member with a GET. It fails locally if
-any request doesn't return a 2xx response within 10 seconds, including redirects.
+The build validates `ring.json` and writes one page per ID to `www/` using
+[redirect.html](redirect.html). The directory is generated and ignored by Git.
+The last command also checks each member with a GET using a Firefox user agent
+and a 10-second network timeout. It follows redirects and fails locally if any
+site fails to return a 2xx response.
 
 To try the page, run `python3 -m http.server 8000 --bind 127.0.0.1 --directory www`
-and open `http://127.0.0.1:8000/` directly in Firefox. This visits a random member.
-Disable JavaScript and reopen the URL to see the fallback link.
+and open `http://127.0.0.1:8000/epops.html` with JavaScript disabled.
 
 ## Publish with GitHub Pages
 
@@ -50,10 +53,10 @@ In **Settings → Actions → General → Workflow permissions**, enable
 **Allow GitHub Actions to create and approve pull requests**.
 
 The [workflow](.github/workflows/pages.yml) checks pull requests and pushes to
-`main`. Invalid rings and routing test failures block publication. Live check
+`main`. Invalid rings and build or test failures block publication. Live check
 failures produce warnings because a site can block GitHub runners.
 
-On pushes to `main`, Pages publishes `www/` with the committed ring. A separate
+On pushes to `main`, Pages publishes only the generated HTML in `www/`. A separate
 job opens or updates one pull request to remove members that failed the live
 check. Review each URL before merging. If every member fails, the workflow
 leaves the ring intact and skips proposing an empty list.
