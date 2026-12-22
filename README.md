@@ -16,7 +16,7 @@ The last site links back to the first. Back returns visitors to the site they ca
 <a href="https://hackerembassy.github.io/xkring/"
    referrerpolicy="origin"
    style="display: inline-block; border: 1px solid; padding: 4px 8px;">
-  Next hackerspace →
+  Next →
 </a>
 ```
 
