@@ -50,7 +50,7 @@ jobs:
           branch: automation/unreachable-members
           delete-branch: true
           add-paths: www/ring.json
-          commit-message: Remove members that failed the live check
+          commit-message: Remove members that failed the live check [skip ci]
           title: Remove members that failed the live check
           body: |
             These members failed the [live check](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
