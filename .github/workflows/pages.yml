@@ -10,6 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+    outputs:
+      proposal: ${{ steps.tests.outputs.proposal }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -17,11 +19,42 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-      - run: CHECK_LIVE=1 node --test
+      - id: tests
+        run: CHECK_LIVE=1 node --test
       - uses: actions/upload-pages-artifact@v5
         if: github.event_name == 'push'
         with:
           path: docs/
+
+  propose-removals:
+    if: github.event_name == 'push'
+    needs: check
+    concurrency: propose-removals
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - id: checkout
+        uses: actions/checkout@v7
+        with:
+          ref: main
+          persist-credentials: false
+      - if: needs.check.outputs.proposal != ''
+        env:
+          PROPOSAL: ${{ needs.check.outputs.proposal }}
+        run: jq . <<< "$PROPOSAL" > docs/ring.json
+      - uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
+        if: steps.checkout.outputs.commit == github.sha
+        with:
+          branch: automation/unreachable-members
+          delete-branch: true
+          add-paths: docs/ring.json
+          commit-message: Remove members that failed the live check
+          title: Remove members that failed the live check
+          body: |
+            These members failed the [live check](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
+            Verify each URL before merging. Some sites block GitHub runners.
 
   deploy:
     if: github.event_name == 'push'

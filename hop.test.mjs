@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { appendFile, readFile } from "node:fs/promises";
 import test from "node:test";
 import { runInNewContext } from "node:vm";
 
@@ -18,6 +18,45 @@ async function visit(referrer, { ring = members, random = 0, fetch = () => Respo
   return redirects;
 }
 
+async function checkMember(url, request = fetch) {
+  let response;
+  try {
+    response = await request(url, { signal: AbortSignal.timeout(10_000) });
+    await response.body?.cancel();
+  } catch (error) {
+    return `${url} failed with ${error.cause?.code ?? error.message}`;
+  }
+  if (response.ok) return;
+
+  let reason = `HTTP ${response.status}`;
+  if (response.headers.get("cf-mitigated") === "challenge") reason += " (Cloudflare challenge)";
+  const ray = response.headers.get("cf-ray");
+  if (ray) reason += ` (CF-Ray ${ray})`;
+  return `${url} returned ${reason}`;
+}
+
+async function proposeRemovals(ring, request = fetch) {
+  const reachable = [];
+  const warnings = [];
+  for (const url of ring) {
+    const warning = await checkMember(url, request);
+    if (warning) warnings.push(warning);
+    else reachable.push(url);
+  }
+  return { warnings, proposal: warnings.length && reachable.length ? reachable : null };
+}
+
+test("live checks propose removing failed members only if a valid ring remains", async () => {
+  const ok = () => new Response();
+  const offline = () => Promise.reject(new Error("offline"));
+  const { warnings, proposal } = await proposeRemovals(members, url =>
+    url === members[1] ? new Response(null, { status: 403 }) : ok());
+  assert.deepEqual(warnings, [`${members[1]} returned HTTP 403`]);
+  assert.deepEqual(proposal, [members[0], members[2]]);
+  assert.equal((await proposeRemovals(members, ok)).proposal, null);
+  assert.equal((await proposeRemovals(members, offline)).proposal, null);
+});
+
 test("docs/ring.json is a valid ring", async t => {
   const ring = JSON.parse(await readFile(new URL("./docs/ring.json", import.meta.url), "utf8"));
   const redirects = await visit("", { ring });
@@ -25,13 +64,22 @@ test("docs/ring.json is a valid ring", async t => {
   assert.equal(redirects[0], ring[0]);
 
   if (process.env.CHECK_LIVE !== "1") return;
-  for (const url of ring) {
-    await t.test(`GET ${url}`, async () => {
-      const response = await fetch(url, { signal: AbortSignal.timeout(10_000) });
-      await response.body?.cancel();
-      assert.ok(response.ok, `${url} returned HTTP ${response.status}`);
-    });
+  if (!process.env.GITHUB_OUTPUT) {
+    for (const url of ring) {
+      await t.test(`GET ${url}`, async () => {
+        const warning = await checkMember(url);
+        if (warning) assert.fail(warning);
+      });
+    }
+    return;
   }
+
+  const { warnings, proposal } = await proposeRemovals(ring);
+  for (const warning of warnings) {
+    const message = warning.replaceAll("%", "%25").replaceAll(/[\r\n]/g, " ");
+    console.warn(`::warning file=docs/ring.json::${message}`);
+  }
+  if (proposal) await appendFile(process.env.GITHUB_OUTPUT, `proposal=${JSON.stringify(proposal)}\n`);
 });
 
 test("matches only the hostname, preserves the destination URL and wraps around", async () => {

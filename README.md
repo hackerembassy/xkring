@@ -35,6 +35,9 @@ node --test
 CHECK_LIVE=1 node --test
 ```
 
+The second command also checks each member with a GET. It fails locally if
+any request doesn't return a 2xx response within 10 seconds, including redirects.
+
 To try the page, run `python3 -m http.server 8000 --bind 127.0.0.1 --directory docs`
 and open `http://127.0.0.1:8000/` directly in Firefox. This visits a random member.
 Disable JavaScript and reopen the URL to see the fallback link.
@@ -43,9 +46,14 @@ Disable JavaScript and reopen the URL to see the fallback link.
 
 In **Settings → Pages → Build and deployment**, select **GitHub Actions** as the
 [publishing source](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
-The [workflow](.github/workflows/pages.yml) runs both checks on pull requests and
-pushes to `main`. Each member must return a 2xx response to a GET within 10 seconds
-after following redirects.
+In **Settings → Actions → General → Workflow permissions**, enable
+**Allow GitHub Actions to create and approve pull requests**.
 
-Only a successful push to `main` publishes `docs/`. A temporary member outage
-blocks a new deployment and leaves the previous version online.
+The [workflow](.github/workflows/pages.yml) checks pull requests and pushes to
+`main`. Invalid rings and routing test failures block publication. Live check
+failures produce warnings because a site can block GitHub runners.
+
+On pushes to `main`, Pages publishes `docs/` with the committed ring. A separate
+job opens or updates one pull request to remove members that failed the live
+check. Review each URL before merging. If every member fails, the workflow
+leaves the ring intact and skips proposing an empty list.
