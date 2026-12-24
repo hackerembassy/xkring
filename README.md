@@ -38,9 +38,11 @@ CHECK_LIVE=1 python3 build.py
 
 The build validates `ring.json` and writes one page per ID to `www/` using
 [redirect.html](redirect.html). The directory is generated and ignored by Git.
-The last command also checks each member with a GET using a Firefox user agent
-and a 10-second network timeout. It follows redirects and fails locally if any
-site fails to return a 2xx response.
+The last command checks up to 16 members in parallel using GET requests with a
+Firefox user agent and a 10-second network timeout per attempt. It follows
+redirects and retries failed checks, including Cloudflare challenges, after
+1 second and then 2 seconds. The command fails locally if any site fails to
+return a 2xx response in three attempts.
 
 To try the page, run `python3 -m http.server 8000 --bind 127.0.0.1 --directory www`
 and open `http://127.0.0.1:8000/epops.html` with JavaScript disabled.

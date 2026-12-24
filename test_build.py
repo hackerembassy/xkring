@@ -4,7 +4,8 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from threading import Event
+from unittest.mock import call, patch
 from urllib.error import HTTPError
 
 from build import build, check_live, check_member
@@ -60,20 +61,33 @@ class BuildTests(unittest.TestCase):
                 build(MEMBERS + [{"id": "fourth", "url": url}], self.output)
         self.assertFalse(self.output.exists())
 
+    @patch("build.sleep")
     @patch("build.urlopen")
-    def test_live_check_uses_firefox_and_reports_failures(self, urlopen):
+    def test_live_check_uses_firefox_and_reports_failures(self, urlopen, sleep):
         url = MEMBERS[0]["url"]
         self.assertIsNone(check_member(url))
+        urlopen.assert_called_once()
+        sleep.assert_not_called()
         request = urlopen.call_args.args[0]
         self.assertEqual(request.full_url, url)
         self.assertIn("Firefox/", request.get_header("User-agent"))
         self.assertEqual(urlopen.call_args.kwargs["timeout"], 10)
 
         headers = {"cf-mitigated": "challenge", "cf-ray": "abc"}
-        urlopen.side_effect = HTTPError(url, 403, "Forbidden", headers, None)
+        urlopen.side_effect = HTTPError(url, 403, "Forbidden", headers, io.BytesIO())
         self.assertEqual(check_member(url), f"{url} returned HTTP 403 (Cloudflare challenge) (CF-Ray abc)")
+        self.assertEqual(sleep.call_args_list, [call(1), call(2)])
         urlopen.side_effect = TimeoutError("timed out")
         self.assertIn("timed out", check_member(url))
+
+    @patch("build.sleep")
+    @patch("build.urlopen")
+    def test_live_check_stops_when_challenged_member_recovers(self, urlopen, sleep):
+        url = MEMBERS[0]["url"]
+        challenge = HTTPError(url, 403, "Forbidden", {"cf-mitigated": "challenge"}, io.BytesIO())
+        urlopen.side_effect = [challenge, urlopen.return_value]
+        self.assertIsNone(check_member(url))
+        sleep.assert_called_once_with(1)
 
     @patch("sys.stdout", new_callable=io.StringIO)
     @patch("build.check_member")
@@ -85,7 +99,16 @@ class BuildTests(unittest.TestCase):
             check.return_value = "offline"
             check_live(MEMBERS)
             self.assertFalse(output.exists())
-            check.side_effect = [None, "offline", None]
+            second_checked = Event()
+
+            def check_url(url):
+                if url == MEMBERS[0]["url"]:
+                    self.assertTrue(second_checked.wait(timeout=5))
+                if url == MEMBERS[1]["url"]:
+                    second_checked.set()
+                    return "offline"
+
+            check.side_effect = check_url
             check_live(MEMBERS)
         self.assertEqual(log.getvalue().splitlines(), ["::warning file=ring.json::offline"] * 4)
         self.assertEqual(json.loads(output.read_text().removeprefix("proposal=")), MEMBERS[::2])

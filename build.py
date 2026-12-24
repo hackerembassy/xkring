@@ -1,9 +1,11 @@
 import json
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from html import escape
 from http.client import HTTPException
 from pathlib import Path
+from time import sleep
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
@@ -53,7 +55,7 @@ def build(ring, output):
         page.unlink()
 
 
-def check_member(url):
+def _check_once(url):
     request = Request(url, headers={"User-Agent": USER_AGENT})
     try:
         with urlopen(request, timeout=10):
@@ -70,18 +72,29 @@ def check_member(url):
         return f"{url} failed with {error}"
 
 
+def check_member(url):
+    warning = _check_once(url)
+    for delay in (1, 2):
+        if not warning:
+            break
+        sleep(delay)
+        warning = _check_once(url)
+    return warning
+
+
 def check_live(ring):
     output = os.getenv("GITHUB_OUTPUT")
     reachable = []
-    for member in ring:
-        warning = check_member(member["url"])
-        if not warning:
-            reachable.append(member)
-        elif output:
-            message = warning.replace("%", "%25").replace("\r", " ").replace("\n", " ")
-            print(f"::warning file=ring.json::{message}")
-        else:
-            print(warning)
+    with ThreadPoolExecutor(max_workers=16) as pool:
+        warnings = pool.map(check_member, (member["url"] for member in ring))
+        for member, warning in zip(ring, warnings):
+            if not warning:
+                reachable.append(member)
+            elif output:
+                message = warning.replace("%", "%25").replace("\r", " ").replace("\n", " ")
+                print(f"::warning file=ring.json::{message}")
+            else:
+                print(warning)
 
     if len(reachable) < len(ring):
         if not output:
