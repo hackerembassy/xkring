@@ -1,8 +1,9 @@
 # xkring
 
-Each hackerspace links to its own `<id>.html` page. A zero-second HTML meta
-refresh sends visitors to the next URL in [ring.json](ring.json). The last
-site wraps back to the first. No JavaScript or referrer is needed.
+Each hackerspace links to `prev/<id>.html` and `next/<id>.html` using its own ID.
+A zero-second HTML meta refresh sends visitors to the previous or next site in
+[ring.json](ring.json), wrapping in both directions. Existing `<id>.html` links
+still go forward. No JavaScript or referrer is needed.
 Visitors who block automatic redirects can follow the link on the page.
 
 ## Join the ring
@@ -13,17 +14,21 @@ Visitors who block automatic redirects can follow the link on the page.
    Use only lowercase ASCII letters, digits, hyphens and underscores.
    Use one absolute HTTP or HTTPS URL per hostname and omit credentials.
 2. Run the checks below. Keep the list nonempty and make sure your URL is reachable.
-3. Once published, put this link on your site, replacing `epops` with **your own ID**.
+3. Once published, put these links on your site, replacing `epops` with **your own ID**.
    If you already link to `/xkring/`, replace that link too.
 
 ```html
-<a href="https://hackerembassy.github.io/xkring/epops.html"
+<a href="https://hackerembassy.github.io/xkring/prev/epops.html"
+   style="display: inline-block; border: 1px solid; padding: 4px 8px;">
+  ← Previous
+</a>
+<a href="https://hackerembassy.github.io/xkring/next/epops.html"
    style="display: inline-block; border: 1px solid; padding: 4px 8px;">
   Next →
 </a>
 ```
 
-For example, if `epops` is last and `hackem` is first, `epops.html` redirects
+For example, if `epops` is last and `hackem` is first, `next/epops.html` redirects
 to `https://hackem.cc/`. Reordering the ring requires no changes to member links.
 
 ## Test locally
@@ -36,7 +41,7 @@ python3 build.py
 CHECK_LIVE=1 python3 build.py
 ```
 
-The build validates `ring.json` and writes one page per ID to `www/` using
+The build validates `ring.json` and writes each redirect to `www/prev/`, `www/next/` and `www/` using
 [redirect.html](redirect.html). The directory is generated and ignored by Git.
 The last command checks up to 16 members in parallel using GET requests with a
 Firefox user agent and a 10-second network timeout per attempt. It follows
@@ -45,7 +50,7 @@ redirects and retries failed checks, including Cloudflare challenges, after
 return a 2xx response in three attempts.
 
 To try the page, run `python3 -m http.server 8000 --bind 127.0.0.1 --directory www`
-and open `http://127.0.0.1:8000/epops.html` with JavaScript disabled.
+and open `http://127.0.0.1:8000/next/epops.html` with JavaScript disabled.
 
 ## Publish with GitHub Pages
 

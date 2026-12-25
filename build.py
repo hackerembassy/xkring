@@ -44,15 +44,16 @@ def validate(ring):
 def build(ring, output):
     validate(ring)
     template = Path(__file__).with_name("redirect.html").read_text(encoding="utf-8")
-    output.mkdir(exist_ok=True)
-    stale = set(output.glob("*.html"))
-    for index, member in enumerate(ring):
-        url = ring[(index + 1) % len(ring)]["url"]
-        page = output / f"{member['id']}.html"
-        page.write_text(template.replace("{{url}}", escape(url)), encoding="utf-8")
-        stale.discard(page)
-    for page in stale:
-        page.unlink()
+    for directory, step in ((output, 1), (output / "next", 1), (output / "prev", -1)):
+        directory.mkdir(exist_ok=True)
+        stale = set(directory.glob("*.html"))
+        for index, member in enumerate(ring):
+            url = ring[(index + step) % len(ring)]["url"]
+            page = directory / f"{member['id']}.html"
+            page.write_text(template.replace("{{url}}", escape(url)), encoding="utf-8")
+            stale.discard(page)
+        for page in stale:
+            page.unlink()
 
 
 def _check_once(url):

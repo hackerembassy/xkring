@@ -31,19 +31,27 @@ class BuildTests(unittest.TestCase):
             "second.html": "https://c.test/",
             "third.html": "https://a.test/",
         }
-        self.assertEqual({p.name for p in self.output.iterdir()}, set(expected))
+        self.assertEqual({p.name for p in self.output.glob("*.html")}, set(expected))
         for name, url in expected.items():
             page = (self.output / name).read_text()
+            self.assertEqual((self.output / "next" / name).read_text(), page)
             self.assertIn(f'<meta http-equiv="refresh" content="0; url={url}">', page)
             self.assertIn(f'<a href="{url}">', page)
             self.assertNotIn("<script", page)
 
+    def test_prev_wraps_from_first_to_last(self):
+        build(MEMBERS, self.output)
+        previous = self.output / "prev"
+        self.assertIn('content="0; url=https://c.test/"', (previous / "first.html").read_text())
+        self.assertIn('content="0; url=https://a.test/"', (previous / "second.html").read_text())
+
     def test_rebuild_with_one_member(self):
         build(MEMBERS, self.output)
         build(MEMBERS[:1], self.output)
-        page = self.output / "first.html"
-        self.assertEqual(list(self.output.iterdir()), [page])
-        self.assertIn('content="0; url=https://a.test/"', page.read_text())
+        pages = {self.output / route / "first.html" for route in ("", "next", "prev")}
+        self.assertEqual(set(self.output.rglob("*.html")), pages)
+        for page in pages:
+            self.assertIn('content="0; url=https://a.test/"', page.read_text())
 
     def test_invalid_ring_writes_nothing(self):
         for ring in [None, {}, [], ["https://a.test/"], [{}]]:
