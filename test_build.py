@@ -31,10 +31,9 @@ class BuildTests(unittest.TestCase):
             "second.html": "https://c.test/",
             "third.html": "https://a.test/",
         }
-        self.assertEqual({p.name for p in self.output.glob("*.html")}, set(expected))
+        self.assertEqual({p.name for p in self.output.iterdir()}, {"next", "prev"})
         for name, url in expected.items():
-            page = (self.output / name).read_text()
-            self.assertEqual((self.output / "next" / name).read_text(), page)
+            page = (self.output / "next" / name).read_text()
             self.assertIn(f'<meta http-equiv="refresh" content="0; url={url}">', page)
             self.assertIn(f'<a href="{url}">', page)
             self.assertNotIn("<script", page)
@@ -47,8 +46,15 @@ class BuildTests(unittest.TestCase):
 
     def test_rebuild_with_one_member(self):
         build(MEMBERS, self.output)
+        old = self.output / "old"
+        old.mkdir()
+        (old / "file.txt").touch()
+        with self.assertRaises(ValueError):
+            build([], self.output)
+        self.assertTrue((old / "file.txt").exists())
         build(MEMBERS[:1], self.output)
-        pages = {self.output / route / "first.html" for route in ("", "next", "prev")}
+        self.assertFalse(old.exists())
+        pages = {self.output / route / "first.html" for route in ("next", "prev")}
         self.assertEqual(set(self.output.rglob("*.html")), pages)
         for page in pages:
             self.assertIn('content="0; url=https://a.test/"', page.read_text())

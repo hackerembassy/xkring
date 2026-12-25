@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shutil
 from concurrent.futures import ThreadPoolExecutor
 from html import escape
 from http.client import HTTPException
@@ -44,16 +45,14 @@ def validate(ring):
 def build(ring, output):
     validate(ring)
     template = Path(__file__).with_name("redirect.html").read_text(encoding="utf-8")
-    for directory, step in ((output, 1), (output / "next", 1), (output / "prev", -1)):
-        directory.mkdir(exist_ok=True)
-        stale = set(directory.glob("*.html"))
+    if output.exists():
+        shutil.rmtree(output)
+    for directory, step in ((output / "next", 1), (output / "prev", -1)):
+        directory.mkdir(parents=True)
         for index, member in enumerate(ring):
             url = ring[(index + step) % len(ring)]["url"]
             page = directory / f"{member['id']}.html"
             page.write_text(template.replace("{{url}}", escape(url)), encoding="utf-8")
-            stale.discard(page)
-        for page in stale:
-            page.unlink()
 
 
 def _check_once(url):

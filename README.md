@@ -2,8 +2,8 @@
 
 Each hackerspace links to `prev/<id>.html` and `next/<id>.html` using its own ID.
 A zero-second HTML meta refresh sends visitors to the previous or next site in
-[ring.json](ring.json), wrapping in both directions. Existing `<id>.html` links
-still go forward. No JavaScript or referrer is needed.
+[ring.json](ring.json), wrapping in both directions.
+No JavaScript or referrer is needed.
 Visitors who block automatic redirects can follow the link on the page.
 
 ## Join the ring
@@ -15,7 +15,7 @@ Visitors who block automatic redirects can follow the link on the page.
    Use one absolute HTTP or HTTPS URL per hostname and omit credentials.
 2. Run the checks below. Keep the list nonempty and make sure your URL is reachable.
 3. Once published, put these links on your site, replacing `epops` with **your own ID**.
-   If you already link to `/xkring/`, replace that link too.
+   Replace any old `<id>.html` link with `next/<id>.html`.
 
 ```html
 <a href="https://hackerembassy.github.io/xkring/prev/epops.html"
@@ -41,7 +41,8 @@ python3 build.py
 CHECK_LIVE=1 python3 build.py
 ```
 
-The build validates `ring.json` and writes each redirect to `www/prev/`, `www/next/` and `www/` using
+The build validates `ring.json`, then deletes and recreates `www/`. It writes
+redirects to `www/prev/` and `www/next/` using
 [redirect.html](redirect.html). The directory is generated and ignored by Git.
 The last command checks up to 16 members in parallel using GET requests with a
 Firefox user agent and a 10-second network timeout per attempt. It follows
