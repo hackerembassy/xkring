@@ -8,6 +8,10 @@ on:
     - cron: "17 4 * * *"
   workflow_dispatch:
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   check:
     runs-on: ubuntu-latest
@@ -46,7 +50,7 @@ jobs:
           git diff --quiet && exit
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "Update member statuses" ring.json
+          git commit -m "Update member statuses ($(date -u +%F))" ring.json
           git push origin main
 
   deploy:
