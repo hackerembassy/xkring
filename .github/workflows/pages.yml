@@ -4,6 +4,9 @@ on:
   pull_request:
   push:
     branches: [main]
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
 
 jobs:
   check:
@@ -11,7 +14,7 @@ jobs:
     permissions:
       contents: read
     outputs:
-      proposal: ${{ steps.build.outputs.proposal }}
+      ring: ${{ steps.build.outputs.ring }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -20,42 +23,34 @@ jobs:
       - id: build
         run: CHECK_LIVE=1 python3 build.py
       - uses: actions/upload-pages-artifact@v5
-        if: github.event_name == 'push'
+        if: github.ref == 'refs/heads/main'
         with:
           path: www/
 
-  propose-removals:
-    if: github.event_name == 'push'
+  save-status:
+    if: github.ref == 'refs/heads/main'
     needs: check
-    concurrency: propose-removals
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      pull-requests: write
     steps:
       - id: checkout
         uses: actions/checkout@v7
         with:
           ref: main
-          persist-credentials: false
-      - if: needs.check.outputs.proposal != ''
+      - if: steps.checkout.outputs.commit == github.sha
         env:
-          PROPOSAL: ${{ needs.check.outputs.proposal }}
-        run: jq . <<< "$PROPOSAL" > ring.json
-      - uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8.1.4
-        if: steps.checkout.outputs.commit == github.sha
-        with:
-          branch: automation/unreachable-members
-          delete-branch: true
-          add-paths: ring.json
-          commit-message: Remove members that failed the live check [skip ci]
-          title: Remove members that failed the live check
-          body: |
-            These members failed the [live check](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}).
-            Verify each URL before merging. Some sites block GitHub runners.
+          RING: ${{ needs.check.outputs.ring }}
+        run: |
+          printf '%s\n' "$RING" > ring.json
+          git diff --quiet && exit
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Update member statuses" ring.json
+          git push origin main
 
   deploy:
-    if: github.event_name == 'push'
+    if: github.ref == 'refs/heads/main'
     needs: check
     runs-on: ubuntu-latest
     permissions:

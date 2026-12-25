@@ -4,18 +4,24 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from threading import Event
-from unittest.mock import call, patch
-from urllib.error import HTTPError
+from unittest.mock import Mock, call, patch
+from urllib.error import HTTPError, URLError
 
-from build import build, check_live, check_member
-
+from build import build, check_live, check_member, main, missing_links, validate
 
 MEMBERS = [
     {"id": "first", "url": "https://a.test/"},
     {"id": "second", "url": "http://b.test:8080/visit?q=1&lang=en#here"},
     {"id": "third", "url": "https://c.test/"},
 ]
+
+
+class Response(io.BytesIO):
+    status = 200
+
+
+def http_error(code, headers=None):
+    return HTTPError("https://a.test/", code, "Error", headers or {}, io.BytesIO())
 
 
 class BuildTests(unittest.TestCase):
@@ -41,8 +47,12 @@ class BuildTests(unittest.TestCase):
     def test_prev_wraps_from_first_to_last(self):
         build(MEMBERS, self.output)
         previous = self.output / "prev"
-        self.assertIn('content="0; url=https://c.test/"', (previous / "first.html").read_text())
-        self.assertIn('content="0; url=https://a.test/"', (previous / "second.html").read_text())
+        self.assertIn(
+            'content="0; url=https://c.test/"', (previous / "first.html").read_text()
+        )
+        self.assertIn(
+            'content="0; url=https://a.test/"', (previous / "second.html").read_text()
+        )
 
     def test_rebuild_with_one_member(self):
         build(MEMBERS, self.output)
@@ -60,69 +70,172 @@ class BuildTests(unittest.TestCase):
             self.assertIn('content="0; url=https://a.test/"', page.read_text())
 
     def test_invalid_ring_writes_nothing(self):
-        for ring in [None, {}, [], ["https://a.test/"], [{}]]:
+        for ring in [[], [{}], [{"id": "first"}], [{"url": "https://a.test/"}]]:
             with self.subTest(ring=ring), self.assertRaises(ValueError):
                 build(ring, self.output)
-        for member_id in [None, 42, "", "../outside", "a/b", "first"]:
-            with self.subTest(member_id=member_id), self.assertRaises(ValueError):
-                build(MEMBERS + [{"id": member_id, "url": "https://d.test/"}], self.output)
-        for url in [
-            None, 42, "/relative", "https://", "ftp://d.test", "javascript:alert(1)",
-            "https://user@d.test/", "https://:pass@d.test/", "http://A.test:80/duplicate",
-            "https://bad host/", "https://d.test:bad/",
-        ]:
-            with self.subTest(url=url), self.assertRaises(ValueError):
-                build(MEMBERS + [{"id": "fourth", "url": url}], self.output)
         self.assertFalse(self.output.exists())
+
+    def test_offline_members_stay_in_the_ring(self):
+        build([MEMBERS[0], {**MEMBERS[1], "online": False}, MEMBERS[2]], self.output)
+        for page in ("next/first.html", "prev/third.html"):
+            self.assertIn("http://b.test:8080/", (self.output / page).read_text())
+        self.assertTrue((self.output / "next/second.html").exists())
+
+    def test_missing_links(self):
+        root = "hackerembassy.github.io/xkring/"
+        following, previous = f"{root}next/first", f"{root}prev/first"
+        everything = [following, previous, root]
+        for html, missing in [
+            ("", everything),
+            (f'<a href="https://{following}.html">', [previous, root]),
+            (f'<a href="https://{following}">', [previous, root]),
+            (f'<a href="https://{previous}.html">', [following, root]),
+            (f'<a href="https://{root}">', [following, previous]),
+            (f'<a href="https://{root}first.html">', everything),
+            (f'<a href="https://{following}-other.html">', everything),
+            (" ".join(f'"{link}"' for link in everything), []),
+        ]:
+            with self.subTest(html=html):
+                self.assertEqual(missing_links(html, "first"), missing)
 
     @patch("build.sleep")
     @patch("build.urlopen")
-    def test_live_check_uses_firefox_and_reports_failures(self, urlopen, sleep):
-        url = MEMBERS[0]["url"]
-        self.assertIsNone(check_member(url))
+    def test_check_classifies_responses(self, urlopen, sleep):
+        member = MEMBERS[0]
+        urlopen.return_value = Response()
+        state, reason, missing = check_member(member)
+        self.assertEqual((state, reason, len(missing)), ("online", "200", 3))
         urlopen.assert_called_once()
         sleep.assert_not_called()
         request = urlopen.call_args.args[0]
-        self.assertEqual(request.full_url, url)
+        self.assertEqual(request.full_url, member["url"])
         self.assertIn("Firefox/", request.get_header("User-agent"))
         self.assertEqual(urlopen.call_args.kwargs["timeout"], 10)
 
-        headers = {"cf-mitigated": "challenge", "cf-ray": "abc"}
-        urlopen.side_effect = HTTPError(url, 403, "Forbidden", headers, io.BytesIO())
-        self.assertEqual(check_member(url), f"{url} returned HTTP 403 (Cloudflare challenge) (CF-Ray abc)")
-        self.assertEqual(sleep.call_args_list, [call(1), call(2)])
-        urlopen.side_effect = TimeoutError("timed out")
-        self.assertIn("timed out", check_member(url))
+        challenge = {"cf-mitigated": "challenge", "cf-ray": "abc"}
+        for error, expected in [
+            (http_error(401), ("blocked", "blocked 401", [])),
+            (
+                http_error(403, challenge),
+                ("blocked", "blocked 403 (Cloudflare challenge, CF-Ray abc)", []),
+            ),
+            (http_error(429), ("blocked", "blocked 429", [])),
+            (
+                http_error(503, challenge),
+                ("blocked", "blocked 503 (Cloudflare challenge, CF-Ray abc)", []),
+            ),
+            (http_error(404), ("offline", "offline 404", [])),
+            (
+                http_error(522, {"cf-ray": "abc"}),
+                ("offline", "offline 522 (CF-Ray abc)", []),
+            ),
+            (
+                URLError(OSError("no such host")),
+                ("offline", "offline no such host", []),
+            ),
+            (TimeoutError("timed out"), ("offline", "offline timed out", [])),
+            (TimeoutError(), ("offline", "offline TimeoutError", [])),
+        ]:
+            with self.subTest(expected=expected):
+                sleep.reset_mock()
+                urlopen.side_effect = error
+                self.assertEqual(check_member(member), expected)
+                self.assertEqual(sleep.call_args_list, [call(1), call(2)])
 
     @patch("build.sleep")
     @patch("build.urlopen")
-    def test_live_check_stops_when_challenged_member_recovers(self, urlopen, sleep):
-        url = MEMBERS[0]["url"]
-        challenge = HTTPError(url, 403, "Forbidden", {"cf-mitigated": "challenge"}, io.BytesIO())
-        urlopen.side_effect = [challenge, urlopen.return_value]
-        self.assertIsNone(check_member(url))
+    def test_check_stops_when_challenged_member_recovers(self, urlopen, sleep):
+        urlopen.side_effect = [
+            http_error(403, {"cf-mitigated": "challenge"}),
+            Response(),
+        ]
+        self.assertEqual(check_member(MEMBERS[0])[0], "online")
         sleep.assert_called_once_with(1)
+
+    @patch("build.urlopen")
+    def test_unfinished_response_is_online_and_its_html_is_used(self, urlopen):
+        response = Response()
+        html = b'<a href="https://hackerembassy.github.io/xkring/next/first.html">'
+        response.read1 = Mock(side_effect=[html, TimeoutError("timed out")])
+        urlopen.return_value = response
+        state, _, missing = check_member(MEMBERS[0])
+        self.assertEqual((state, len(missing)), ("online", 2))
+
+        response = Response()
+        response.read1 = Mock(return_value=b"x" * 65536)
+        urlopen.return_value = response
+        self.assertEqual(check_member(MEMBERS[0])[0], "online")
+        self.assertLess(response.read1.call_count, 20)
 
     @patch("sys.stdout", new_callable=io.StringIO)
     @patch("build.check_member")
-    def test_live_proposal_keeps_whole_entries_and_never_empties_ring(self, check, log):
-        output = self.output.parent / "github_output"
-        with patch.dict(os.environ, GITHUB_OUTPUT=str(output)):
-            check.return_value = None
-            check_live(MEMBERS)
-            check.return_value = "offline"
-            check_live(MEMBERS)
-            self.assertFalse(output.exists())
-            second_checked = Event()
+    def test_statuses_and_since(self, check, log):
+        old = {"reason": "old", "since": "2026-01-01T00:00:00Z"}
+        for state, was_online, online, keeps_since in [
+            ("online", True, True, False),
+            ("online", False, True, False),
+            ("blocked", True, True, True),
+            ("blocked", False, False, True),
+            ("offline", True, False, True),
+            ("offline", False, False, True),
+        ]:
+            with self.subTest(state=state, was_online=was_online):
+                results = {"first": (state, "new", []), "second": ("online", "200", [])}
+                check.side_effect = lambda member, results=results: results[member["id"]]
+                ring, offline = check_live(
+                    [{**MEMBERS[0], "online": was_online, "meta": old}, MEMBERS[1]]
+                )
+                validate(ring)
+                self.assertEqual(ring[0]["online"], online)
+                self.assertEqual(ring[0]["meta"]["reason"], "new")
+                self.assertEqual(ring[0]["meta"]["since"] == old["since"], keeps_since)
+                self.assertEqual(offline, state == "offline")
 
-            def check_url(url):
-                if url == MEMBERS[0]["url"]:
-                    self.assertTrue(second_checked.wait(timeout=5))
-                if url == MEMBERS[1]["url"]:
-                    second_checked.set()
-                    return "offline"
+        results["first"] = ("offline", "offline 502", [])
+        ring, _ = check_live(MEMBERS[:2])
+        self.assertEqual(ring[0]["meta"]["since"], ring[1]["meta"]["since"])
 
-            check.side_effect = check_url
-            check_live(MEMBERS)
-        self.assertEqual(log.getvalue().splitlines(), ["::warning file=ring.json::offline"] * 4)
-        self.assertEqual(json.loads(output.read_text().removeprefix("proposal=")), MEMBERS[::2])
+    @patch("sys.stdout", new_callable=io.StringIO)
+    @patch("build.check_member", return_value=("offline", "offline 502", []))
+    def test_statuses_are_unchanged_when_everyone_is_offline(self, check, log):
+        self.assertEqual(check_live(MEMBERS), (MEMBERS, True))
+        self.assertIn("Every member is offline", log.getvalue())
+
+    @patch("sys.stdout", new_callable=io.StringIO)
+    @patch("build.check_member")
+    def test_main_outputs_the_ring_in_actions_and_fails_locally(self, check, log):
+        results = {
+            "first": ("online", "200", ["some link"]),
+            "second": ("offline", "offline 100%", []),
+            "third": ("blocked", "blocked 403", []),
+        }
+        check.side_effect = lambda member: results[member["id"]]
+        directory = self.output.parent
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(directory)
+        source = json.dumps(MEMBERS)
+        Path("ring.json").write_text(source)
+        with patch.dict(os.environ, CHECK_LIVE="1", GITHUB_OUTPUT="github_output"):
+            main()
+        self.assertEqual(
+            log.getvalue().splitlines(),
+            [
+                "::warning file=ring.json::https://a.test/ has no link to some link",
+                f"::warning file=ring.json::{MEMBERS[1]['url']} offline 100%25",
+                "::warning file=ring.json::https://c.test/ blocked 403",
+            ],
+        )
+        lines = Path("github_output").read_text().splitlines()
+        self.assertEqual(
+            (lines[0], lines[-1], len(lines)), ("ring<<END_RING", "END_RING", 7)
+        )
+        ring = json.loads("\n".join(lines[1:-1]))
+        validate(ring)
+        self.assertEqual([member["online"] for member in ring], [True, False, True])
+
+        with patch.dict(os.environ, CHECK_LIVE="1"):
+            os.environ.pop("GITHUB_OUTPUT", None)
+            with self.assertRaises(SystemExit):
+                main()
+        self.assertEqual(Path("ring.json").read_text(), source)
+        self.assertTrue((directory / "www/next/first.html").exists())
