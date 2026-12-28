@@ -80,9 +80,23 @@ class _LinkParser(HTMLParser):
             self.links.add(url.netloc.lower() + url.path)
 
 
+def normalize_charrefs(html):
+    """Keep long decimal references within HTMLParser's integer conversion limit."""
+    parts = html.split("&#")
+    for i in range(1, len(parts)):
+        part = parts[i]
+        rest = part.lstrip("0123456789")
+        size = len(part) - len(rest)
+        if size > 7:
+            # Unicode code points have at most seven decimal digits.
+            digits = part[:size].lstrip("0") or "0"
+            parts[i] = (digits if len(digits) <= 7 else "65533") + rest
+    return "&#".join(parts)
+
+
 def missing_links(html, member_id):
     parser = _LinkParser()
-    parser.feed(html)
+    parser.feed(normalize_charrefs(html))
     parser.close()
     links = [f"{LINK_ROOT}next/{member_id}", f"{LINK_ROOT}prev/{member_id}"]
     missing = [
@@ -167,7 +181,11 @@ def check_live(ring):
             _warn(f"{member['url']} has no link to {', '.join(missing)}")
         was_online = member.get("online", True)
         if state == "offline" and was_online:
-            member = {**member, "online": False, "meta": {"reason": reason, "since": now}}
+            member = {
+                **member,
+                "online": False,
+                "meta": {"reason": reason, "since": now},
+            }
         elif state == "online" and not was_online:
             member = {k: v for k, v in member.items() if k not in ("online", "meta")}
         updated.append(member)

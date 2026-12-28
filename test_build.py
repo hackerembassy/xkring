@@ -7,7 +7,15 @@ from pathlib import Path
 from unittest.mock import Mock, call, patch
 from urllib.error import HTTPError, URLError
 
-from build import build, check_live, check_member, main, missing_links, validate
+from build import (
+    LINK_ROOT,
+    build,
+    check_live,
+    check_member,
+    main,
+    missing_links,
+    validate,
+)
 
 MEMBERS = [
     {"id": "first", "url": "https://a.test/"},
@@ -95,8 +103,9 @@ class BuildTests(unittest.TestCase):
             {"online": True, "meta": {"reason": "200"}},
             {"meta": {"reason": "offline 502", "since": "2026-01-01T00:00:00Z"}},
         ]:
-            with self.subTest(status=status), self.assertRaisesRegex(
-                ValueError, "second"
+            with (
+                self.subTest(status=status),
+                self.assertRaisesRegex(ValueError, "second"),
             ):
                 build([MEMBERS[0], {**MEMBERS[1], **status}], self.output)
         self.assertFalse(self.output.exists())
@@ -110,7 +119,7 @@ class BuildTests(unittest.TestCase):
         self.assertTrue((self.output / "next/second.html").exists())
 
     def test_missing_links(self):
-        root = "hackerembassy.github.io/xkring/"
+        root = LINK_ROOT
         following, previous = f"{root}next/first", f"{root}prev/first"
         everything = [following, previous, root]
         for html, missing in [
@@ -135,6 +144,26 @@ class BuildTests(unittest.TestCase):
         ]:
             with self.subTest(html=html):
                 self.assertEqual(missing_links(html, "first"), missing)
+
+    @patch("build.sleep")
+    @patch("build.urlopen")
+    def test_long_decimal_references_keep_links_and_status(self, urlopen, sleep):
+        links = "".join(
+            f'<a href="https://{LINK_ROOT}{path}">Go</a>'
+            for path in ("", "next/first.html", "prev/first.html")
+        )
+        zeros = "0" * 4300
+        for location, html in [
+            ("text", "<p>&#" + "9" * 4500 + ";</p>" + links),
+            ("alt", f'<img alt="&#{zeros}65;">' + links),
+            ("href", links.replace("first", f"&#{zeros}102;irst")),
+        ]:
+            with self.subTest(location=location):
+                urlopen.reset_mock()
+                urlopen.return_value = Response(html.encode())
+                self.assertEqual(check_member(MEMBERS[0]), ("online", "200", []))
+                urlopen.assert_called_once()
+                sleep.assert_not_called()
 
     @patch("build.sleep")
     @patch("build.urlopen")
@@ -193,7 +222,7 @@ class BuildTests(unittest.TestCase):
     @patch("build.urlopen")
     def test_unfinished_response_is_online_and_its_html_is_used(self, urlopen):
         response = Response()
-        html = b'<a href="https://hackerembassy.github.io/xkring/next/first.html">'
+        html = f'<a href="https://{LINK_ROOT}next/first.html">'.encode()
         response.read1 = Mock(side_effect=[html, TimeoutError("timed out")])
         urlopen.return_value = response
         state, _, missing = check_member(MEMBERS[0])
