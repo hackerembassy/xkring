@@ -1,14 +1,15 @@
 import json
 import os
-import re
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from html import escape
+from html.parser import HTMLParser
 from http.client import HTTPException
 from pathlib import Path
 from time import monotonic, sleep
 from urllib.error import HTTPError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 USER_AGENT = "Mozilla/5.0 (X11; Linux x86_64; rv:162.0) Gecko/20100101 Firefox/162.0"
@@ -39,13 +40,38 @@ def build(ring, output):
             )
 
 
+class _LinkParser(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.links = set()
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "a":
+            return
+        href = next((value for name, value in attrs if name == "href"), None)
+        if not href:
+            return
+        try:
+            url = urlsplit(href.strip())
+        except ValueError:
+            return
+        if url.scheme in ("", "http", "https") and url.netloc:
+            self.links.add(url.netloc.lower() + url.path)
+
+
 def missing_links(html, member_id):
-    links = [f"{LINK_ROOT}next/{member_id}", f"{LINK_ROOT}prev/{member_id}", LINK_ROOT]
-    return [
+    parser = _LinkParser()
+    parser.feed(html)
+    parser.close()
+    links = [f"{LINK_ROOT}next/{member_id}", f"{LINK_ROOT}prev/{member_id}"]
+    missing = [
         link
         for link in links
-        if not re.search(re.escape(link) + r"(?:\.html)?(?![\w.-])", html)
+        if link not in parser.links and f"{link}.html" not in parser.links
     ]
+    if LINK_ROOT not in parser.links:
+        missing.append(LINK_ROOT)
+    return missing
 
 
 def _read_html(response):

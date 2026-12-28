@@ -93,7 +93,17 @@ class BuildTests(unittest.TestCase):
             (f'<a href="https://{root}">', [following, previous]),
             (f'<a href="https://{root}first.html">', everything),
             (f'<a href="https://{following}-other.html">', everything),
-            (" ".join(f'"{link}"' for link in everything), []),
+            (f'<a href="https://{root}.html">', everything),
+            (f'<a href="https://other.test/" href="https://{following}">', everything),
+            (f'<A HREF="//{following}.html?q=1#x">', [previous, root]),
+            ('<a href="https://[">', everything),
+            (" ".join(f"https://{link}" for link in everything), everything),
+            (f'<!-- <a href="https://{following}">Next</a> -->', everything),
+            (f'<script>`<a href="https://{previous}">`</script>', everything),
+            (f'<link href="https://{previous}">', everything),
+            (f'<a data-href="https://{following}">', everything),
+            (f'<a href="https://other.test/?to=https://{previous}">', everything),
+            (" ".join(f'<a href="https://{link}">Go</a>' for link in everything), []),
         ]:
             with self.subTest(html=html):
                 self.assertEqual(missing_links(html, "first"), missing)
