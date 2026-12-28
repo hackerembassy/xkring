@@ -9,7 +9,8 @@ Visitors who block automatic redirects can follow the link on the page.
 ## Join the ring
 
 1. Add an entry to `ring.json` in a pull request, for example
-   `{"id": "epops", "url": "https://epops.space/"}`. The workflow adds the other fields.
+   `{"id": "epops", "url": "https://epops.space/"}`.
+   The workflow adds status fields on failure.
    Choose a unique, stable ID starting with a lowercase letter or digit.
    Use only lowercase ASCII letters, digits, hyphens and underscores.
    Use one absolute HTTP or HTTPS URL per hostname and omit credentials.
@@ -43,7 +44,9 @@ It ignores comments and plain text and doesn't run JavaScript.
 
 ## Member status
 
-The workflow records the result of the live check in `ring.json`:
+Members are online by default. Online members must omit `meta`. Offline members
+must have both `meta.reason` and `meta.since`. The first failed check after retries
+records the reason and the UTC time of the failure in `ring.json`.
 
 ```json
 {"id": "epops", "url": "https://epops.space/", "online": false, "meta": {"reason": "offline 502", "since": "2026-12-24T04:17:00Z"}}
@@ -51,13 +54,14 @@ The workflow records the result of the live check in `ring.json`:
 
 | Result | `online` | `reason` |
 |---|---|---|
-| 2xx | `true` | `200` |
-| 401, 403, 429 or a Cloudflare challenge | unchanged | `blocked 403 (Cloudflare challenge, CF-Ray …)` |
+| 2xx on recovery | removed | removed |
+| 401, 403, 429 or a Cloudflare challenge | unchanged | unchanged |
 | Any other HTTP error | `false` | `offline 502` |
 | No response | `false` | `offline <error>` |
 
-`since` is the UTC time of the last successful check, or of the first check if none
-has succeeded. If every member is offline, no status changes.
+Further failures leave `meta.since` and the original reason unchanged. The first
+2xx response after an outage removes both `online` and `meta`. Further successful checks
+make no changes. If every member is offline, no status changes.
 Offline members currently stay in the ring, and missing links only cause warnings.
 
 ## Test locally
@@ -93,4 +97,5 @@ The [workflow](.github/workflows/pages.yml) checks pull requests, pushes to
 failures produce warnings because a site can block GitHub runners.
 
 On `main`, Pages publishes only the generated HTML in `www/`. A separate job commits
-the updated statuses to `main`, unless `main` has changed since the run started.
+status changes only on failure or recovery, unless `main` has changed since the
+run started.

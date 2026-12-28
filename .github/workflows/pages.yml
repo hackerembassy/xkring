@@ -32,7 +32,7 @@ jobs:
           path: www/
 
   save-status:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && needs.check.outputs.ring != ''
     needs: check
     runs-on: ubuntu-latest
     permissions:
@@ -46,6 +46,7 @@ jobs:
         env:
           RING: ${{ needs.check.outputs.ring }}
         run: |
+          jq -en 'env.RING | fromjson | type == "array" and length > 0' >/dev/null
           printf '%s\n' "$RING" > ring.json
           git diff --quiet && exit
           git config user.name "github-actions[bot]"

@@ -73,10 +73,29 @@ class BuildTests(unittest.TestCase):
         for ring in [[], [{}], [{"id": "first"}], [{"url": "https://a.test/"}]]:
             with self.subTest(ring=ring), self.assertRaises(ValueError):
                 build(ring, self.output)
+        with self.assertRaisesRegex(ValueError, "Duplicate member ID"):
+            build(MEMBERS + [{"id": "first", "url": "https://d.test/"}], self.output)
+        self.assertFalse(self.output.exists())
+
+    def test_inconsistent_member_status_writes_nothing(self):
+        for status in [
+            {"online": False},
+            {"online": False, "meta": None},
+            {"online": False, "meta": {"reason": "offline 502"}},
+            {"online": False, "meta": {"since": "2026-01-01T00:00:00Z"}},
+            {"online": True, "meta": {"reason": "200"}},
+            {"meta": {"reason": "offline 502", "since": "2026-01-01T00:00:00Z"}},
+        ]:
+            with self.subTest(status=status), self.assertRaisesRegex(
+                ValueError, "second"
+            ):
+                build([MEMBERS[0], {**MEMBERS[1], **status}], self.output)
         self.assertFalse(self.output.exists())
 
     def test_offline_members_stay_in_the_ring(self):
-        build([MEMBERS[0], {**MEMBERS[1], "online": False}, MEMBERS[2]], self.output)
+        meta = {"reason": "offline 502", "since": "2026-01-01T00:00:00Z"}
+        offline = {**MEMBERS[1], "online": False, "meta": meta}
+        build([MEMBERS[0], offline, MEMBERS[2]], self.output)
         for page in ("next/first.html", "prev/third.html"):
             self.assertIn("http://b.test:8080/", (self.output / page).read_text())
         self.assertTrue((self.output / "next/second.html").exists())
@@ -177,33 +196,41 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(check_member(MEMBERS[0])[0], "online")
         self.assertLess(response.read1.call_count, 20)
 
+    @patch("build.datetime")
     @patch("sys.stdout", new_callable=io.StringIO)
     @patch("build.check_member")
-    def test_statuses_and_since(self, check, log):
-        old = {"reason": "old", "since": "2026-01-01T00:00:00Z"}
-        for state, was_online, online, keeps_since in [
-            ("online", True, True, False),
-            ("online", False, True, False),
-            ("blocked", True, True, True),
-            ("blocked", False, False, True),
-            ("offline", True, False, True),
-            ("offline", False, False, True),
-        ]:
-            with self.subTest(state=state, was_online=was_online):
-                results = {"first": (state, "new", []), "second": ("online", "200", [])}
-                check.side_effect = lambda member, results=results: results[member["id"]]
-                ring, offline = check_live(
-                    [{**MEMBERS[0], "online": was_online, "meta": old}, MEMBERS[1]]
-                )
-                validate(ring)
-                self.assertEqual(ring[0]["online"], online)
-                self.assertEqual(ring[0]["meta"]["reason"], "new")
-                self.assertEqual(ring[0]["meta"]["since"] == old["since"], keeps_since)
-                self.assertEqual(offline, state == "offline")
+    def test_statuses_and_since(self, check, log, clock):
+        first = "2026-01-01T00:00:00Z"
+        later = "2026-01-02T00:00:00Z"
+        clock.now.return_value.strftime.return_value = first
+        results = {
+            "first": ("offline", "offline 502", []),
+            "second": ("online", "200", []),
+        }
+        check.side_effect = lambda member: results[member["id"]]
+        ring, offline = check_live(MEMBERS[:2])
+        self.assertTrue(offline)
+        self.assertFalse(ring[0]["online"])
+        self.assertEqual(ring[0]["meta"], {"reason": "offline 502", "since": first})
+        self.assertEqual(ring[1], MEMBERS[1])
+
+        clock.now.return_value.strftime.return_value = later
+        results["first"] = ("offline", "offline 503", [])
+        self.assertEqual(check_live(ring), (ring, True))
+        results["first"] = ("blocked", "blocked 403", [])
+        self.assertEqual(check_live(ring), (ring, False))
+        self.assertEqual(check_live(MEMBERS[:2]), (MEMBERS[:2], False))
+
+        results["first"] = ("online", "200", [])
+        recovered, offline = check_live(ring)
+        self.assertFalse(offline)
+        self.assertEqual(recovered, MEMBERS[:2])
+        self.assertFalse(ring[0]["online"])
+        self.assertEqual(check_live(recovered), (recovered, False))
 
         results["first"] = ("offline", "offline 502", [])
-        ring, _ = check_live(MEMBERS[:2])
-        self.assertEqual(ring[0]["meta"]["since"], ring[1]["meta"]["since"])
+        ring, _ = check_live(recovered)
+        self.assertEqual(ring[0]["meta"]["since"], later)
 
     @patch("sys.stdout", new_callable=io.StringIO)
     @patch("build.check_member", return_value=("offline", "offline 502", []))
@@ -219,13 +246,16 @@ class BuildTests(unittest.TestCase):
             "second": ("offline", "offline 100%", []),
             "third": ("blocked", "blocked 403", []),
         }
-        check.side_effect = lambda member: results[member["id"]]
         directory = self.output.parent
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(directory)
         source = json.dumps(MEMBERS)
         Path("ring.json").write_text(source)
         with patch.dict(os.environ, CHECK_LIVE="1", GITHUB_OUTPUT="github_output"):
+            check.return_value = ("online", "200", [])
+            main()
+            self.assertFalse(Path("github_output").exists())
+            check.side_effect = lambda member: results[member["id"]]
             main()
         self.assertEqual(
             log.getvalue().splitlines(),
@@ -241,7 +271,9 @@ class BuildTests(unittest.TestCase):
         )
         ring = json.loads("\n".join(lines[1:-1]))
         validate(ring)
-        self.assertEqual([member["online"] for member in ring], [True, False, True])
+        self.assertEqual(ring[0], MEMBERS[0])
+        self.assertFalse(ring[1]["online"])
+        self.assertEqual(ring[2], MEMBERS[2])
 
         with patch.dict(os.environ, CHECK_LIVE="1"):
             os.environ.pop("GITHUB_OUTPUT", None)

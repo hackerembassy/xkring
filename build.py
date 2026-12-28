@@ -20,6 +20,21 @@ TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 def validate(ring):
     if not ring or not all({"id", "url"} <= set(member) for member in ring):
         raise ValueError("ring.json must list members with an id and a url")
+    if len({member["id"] for member in ring}) != len(ring):
+        raise ValueError("Duplicate member ID")
+    for member in ring:
+        if not member.get("online", True):
+            meta = member.get("meta")
+            if (
+                not isinstance(meta, dict)
+                or not meta.get("reason")
+                or not meta.get("since")
+            ):
+                raise ValueError(
+                    f"Offline member {member['id']} requires meta.reason and meta.since"
+                )
+        elif "meta" in member:
+            raise ValueError(f"Online member {member['id']} must not have meta")
 
 
 def build(ring, output):
@@ -144,11 +159,12 @@ def check_live(ring):
             _warn(f"{member['url']} {reason}")
         if missing:
             _warn(f"{member['url']} has no link to {', '.join(missing)}")
-        online = member.get("online", True) if state == "blocked" else state == "online"
-        since = now if state == "online" else member.get("meta", {}).get("since", now)
-        updated.append(
-            {**member, "online": online, "meta": {"reason": reason, "since": since}}
-        )
+        was_online = member.get("online", True)
+        if state == "offline" and was_online:
+            member = {**member, "online": False, "meta": {"reason": reason, "since": now}}
+        elif state == "online" and not was_online:
+            member = {k: v for k, v in member.items() if k not in ("online", "meta")}
+        updated.append(member)
 
     states = {state for state, _, _ in results}
     if states == {"offline"}:
@@ -166,16 +182,15 @@ def format_ring(ring):
 
 def main():
     ring = json.loads(Path("ring.json").read_text(encoding="utf-8"))
-    output = os.getenv("GITHUB_OUTPUT")
-    offline = False
-    if os.getenv("CHECK_LIVE") == "1":
-        ring, offline = check_live(ring)
-        if output:
-            with open(output, "a", encoding="utf-8") as file:
-                print(f"ring<<END_RING\n{format_ring(ring)}\nEND_RING", file=file)
     build(ring, Path("www"))
-    if offline and not output:
-        raise SystemExit(1)
+    output = os.getenv("GITHUB_OUTPUT")
+    if os.getenv("CHECK_LIVE") == "1":
+        updated, offline = check_live(ring)
+        if output and updated != ring:
+            with open(output, "a", encoding="utf-8") as file:
+                print(f"ring<<END_RING\n{format_ring(updated)}\nEND_RING", file=file)
+        if offline and not output:
+            raise SystemExit(1)
 
 
 if __name__ == "__main__":
