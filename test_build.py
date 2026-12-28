@@ -77,6 +77,15 @@ class BuildTests(unittest.TestCase):
             build(MEMBERS + [{"id": "first", "url": "https://d.test/"}], self.output)
         self.assertFalse(self.output.exists())
 
+    def test_invalid_id_preserves_existing_output(self):
+        self.output.mkdir()
+        old = self.output / "old.html"
+        old.touch()
+        for member_id in [None, 42, [], "", "../outside", "a/b", r"a\b", "a.b", "a\n"]:
+            with self.subTest(member_id=member_id), self.assertRaises(ValueError):
+                build([{**MEMBERS[0], "id": member_id}], self.output)
+        self.assertEqual(list(self.output.iterdir()), [old])
+
     def test_inconsistent_member_status_writes_nothing(self):
         for status in [
             {"online": False},

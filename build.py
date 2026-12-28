@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import shutil
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
@@ -20,9 +21,14 @@ TIME_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
 def validate(ring):
     if not ring or not all({"id", "url"} <= set(member) for member in ring):
         raise ValueError("ring.json must list members with an id and a url")
-    if len({member["id"] for member in ring}) != len(ring):
-        raise ValueError("Duplicate member ID")
+    ids = set()
     for member in ring:
+        member_id = member["id"]
+        if not isinstance(member_id, str) or not re.fullmatch(r"[\w-]+", member_id):
+            raise ValueError(f"Invalid member ID: {member_id!r}")
+        if member_id in ids:
+            raise ValueError("Duplicate member ID")
+        ids.add(member_id)
         if not member.get("online", True):
             meta = member.get("meta")
             if (
