@@ -16,11 +16,17 @@ Visitors who block automatic redirects can follow the link on the page.
 2. Run the checks below. Keep the list nonempty and make sure your URL is reachable.
 3. Once published, put these links on your site, replacing `epops` with **your own ID**.
    Replace any old `<id>.html` link with `next/<id>.html`.
+   Until the [homepage](https://github.com/hackerembassy/xkring/issues/4) is live,
+   omit the middle `xkring` link and ignore the warning about it.
 
 ```html
 <a href="https://hackerembassy.github.io/xkring/prev/epops.html"
    style="display: inline-block; border: 1px solid; padding: 4px 8px;">
   ← Previous
+</a>
+<a href="https://hackerembassy.github.io/xkring/"
+   style="display: inline-block; border: 1px solid; padding: 4px 8px;">
+  xkring
 </a>
 <a href="https://hackerembassy.github.io/xkring/next/epops.html"
    style="display: inline-block; border: 1px solid; padding: 4px 8px;">
@@ -31,9 +37,9 @@ Visitors who block automatic redirects can follow the link on the page.
 For example, if `epops` is last and `hackem` is first, `next/epops.html` redirects
 to `https://hackem.cc/`. Reordering the ring requires no changes to member links.
 
-The live check looks for three links in your HTML and warns about missing ones:
-`https://hackerembassy.github.io/xkring/` and your own `next/<id>` and `prev/<id>`,
-with or without `.html`. It doesn't run JavaScript.
+The live check looks for all three `<a href>` links in your HTML and warns about
+missing ones. It accepts `next/<id>` and `prev/<id>` with or without `.html`.
+It ignores comments and plain text and doesn't run JavaScript.
 
 ## Member status
 
@@ -56,7 +62,7 @@ Offline members currently stay in the ring, and missing links only cause warning
 
 ## Test locally
 
-Run from the repository root with Python 3. No packages are required.
+Run from the repository root with Python 3.11+. No packages are required.
 
 ```sh
 python3 -m unittest
